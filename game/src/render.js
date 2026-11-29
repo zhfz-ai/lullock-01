@@ -1,8 +1,10 @@
 // Everything the eye sees: a dusk sky that deepens into night as beads settle,
-// a soft moon, the turning dial with its star-beads, the notches they settle
-// into, the finished constellation, and the closing breathing cue. All art is
-// drawn with canvas paths at run time; there are no image files.
-import { BEADS, NOTCH_ANGLES, PALETTE } from './config.js';
+// a soft moon, quiet hills with one lit window, the turning dial with its
+// star-beads, the notches they settle into, the finished constellation, and
+// the closing breathing cue. All art is drawn with canvas paths at run time;
+// there are no image files.
+import { BEADS, BREATHS, NOTCH_ANGLES, PALETTE } from './config.js';
+import { drawLandscape } from './landscape.js';
 import { wrapDegrees } from './puzzle.js';
 
 const DEG = Math.PI / 180;
@@ -130,15 +132,20 @@ export function createRenderer(canvas, stars) {
   }
 
   function drawSky(width, height, progress, time) {
-    const top = mixColor(PALETTE.duskTop, PALETTE.nightTop, progress);
-    const bottom = mixColor(PALETTE.duskBottom, PALETTE.nightBottom, progress);
+    // The night deepens on an eased curve: halfway through the puzzle the
+    // sky is still clearly dusk, and only the last beads bring deep night,
+    // so the dimming reads as a slow arc across the screenshots, not a
+    // single step from dusk to dark.
+    const dim = Math.pow(progress, 1.5);
+    const top = mixColor(PALETTE.duskTop, PALETTE.nightTop, dim);
+    const bottom = mixColor(PALETTE.duskBottom, PALETTE.nightBottom, dim);
     const gradient = ctx.createLinearGradient(0, 0, 0, height);
     gradient.addColorStop(0, top);
     gradient.addColorStop(1, bottom);
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
     // The last warmth of the horizon, fading as the night deepens.
-    const horizonAlpha = 0.34 * (1 - progress);
+    const horizonAlpha = 0.42 * (1 - dim);
     if (horizonAlpha > 0.01) {
       const horizon = ctx.createRadialGradient(width / 2, height * 0.98, 0, width / 2, height * 0.98, width * 0.55);
       const rgb = PALETTE.horizon;
@@ -147,8 +154,9 @@ export function createRenderer(canvas, stars) {
       ctx.fillStyle = horizon;
       ctx.fillRect(0, 0, width, height);
     }
-    // Stars wake up as the sky darkens.
-    const starAlpha = 0.2 + 0.75 * progress;
+    // Stars wake up late, as the sky darkens: few and faint at dusk, a full
+    // field by deep night.
+    const starAlpha = 0.1 + 0.85 * Math.pow(progress, 1.6);
     for (const star of stars) {
       const twinkle = 0.75 + 0.25 * Math.sin(time * star.twinkle + star.phase);
       ctx.globalAlpha = starAlpha * twinkle * star.brightness;
@@ -180,22 +188,36 @@ export function createRenderer(canvas, stars) {
     ctx.globalAlpha = 1;
   }
 
-  function drawNotches(geo, progress) {
+  function drawNotches(geo, puzzle, progress, time) {
     const { centreX, centreY, radius } = geo;
+    const beadRadius = radius * 0.11;
     for (let index = 0; index < BEADS.length; index += 1) {
       const angle = NOTCH_ANGLES[index];
       const point = pointOnCircle(centreX, centreY, radius, angle);
-      const start = (angle - 13) * DEG;
-      const end = (angle + 13) * DEG;
-      ctx.strokeStyle = `rgba(240, 230, 210, ${0.28 - 0.1 * progress})`;
-      ctx.lineWidth = 2;
+      const settled = puzzle.state.beadStates[index] === 'settled';
+      // The notch itself: a pale ring the bead will rest in, so the match
+      // the puzzle asks for is visible in a still frame, not only in play.
+      ctx.strokeStyle = settled
+        ? 'rgba(245, 240, 220, 0.55)'
+        : `rgba(240, 230, 210, ${0.34 - 0.1 * progress})`;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(centreX, centreY, radius, start, end);
+      ctx.arc(point.x, point.y, beadRadius * 1.45, 0, Math.PI * 2);
       ctx.stroke();
       // The faint glyph each notch is waiting for.
-      ctx.globalAlpha = 0.4 - 0.15 * progress;
+      ctx.globalAlpha = settled ? 0.25 : 0.55 - 0.15 * progress;
       drawGlyph(ctx, BEADS[index].glyph, point.x, point.y, radius * 0.16, '#e8ddc2');
       ctx.globalAlpha = 1;
+      // The next notch to meet its bead glimmers as the bead draws near, a
+      // quiet hint that the turn is working.
+      if (puzzle.state.beadStates[index] === 'dial') {
+        const gap = Math.abs(wrapDegrees(puzzle.beadAngle(index) - angle));
+        if (gap < 30) {
+          const near = 1 - gap / 30;
+          const shimmer = 0.5 + 0.5 * Math.sin(time * 2);
+          softGlow(ctx, point.x, point.y, beadRadius * 2.6, 'rgba(240, 228, 200, 0.5)', near * (0.25 + 0.25 * shimmer));
+        }
+      }
     }
   }
 
@@ -249,8 +271,8 @@ export function createRenderer(canvas, stars) {
 
   function drawConstellation(geo, time) {
     const { centreX, centreY, radius } = geo;
-    ctx.strokeStyle = 'rgba(240, 230, 210, 0.35)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(240, 230, 210, 0.5)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let index = 0; index < BEADS.length; index += 1) {
       const point = pointOnCircle(centreX, centreY, radius, NOTCH_ANGLES[index]);
@@ -263,44 +285,117 @@ export function createRenderer(canvas, stars) {
     softGlow(ctx, centreX, centreY, radius * 1.15, 'rgba(240, 228, 200, 0.18)', 0.4 + 0.3 * shimmer);
   }
 
+  // While the puzzle is still turning, the settled beads already join up:
+  // each pair of neighbours that have both settled draws its side of the
+  // star-polygon, faintly, so the constellation grows bead by bead and the
+  // mid-session frames already show the shape taking form.
+  function drawPartialConstellation(geo, puzzle) {
+    const { centreX, centreY, radius } = geo;
+    const settled = puzzle.state.settledCount;
+    if (settled < 2) return;
+    ctx.strokeStyle = `rgba(240, 230, 210, ${0.1 + 0.22 * puzzle.progress()})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    let started = false;
+    for (let step = 0; step < BEADS.length; step += 1) {
+      const index = step;
+      const next = (step + 1) % BEADS.length;
+      if (puzzle.state.beadStates[index] !== 'settled') continue;
+      if (puzzle.state.beadStates[next] !== 'settled') continue;
+      const a = pointOnCircle(centreX, centreY, radius, NOTCH_ANGLES[index]);
+      const b = pointOnCircle(centreX, centreY, radius, NOTCH_ANGLES[next]);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      started = true;
+    }
+    if (started) ctx.stroke();
+  }
+
   function drawBreath(geo, breath, width, height, time) {
     const { centreX, centreY, radius } = geo;
     const ease = breath.t * breath.t * (3 - 2 * breath.t);
     const ringRadius = breath.direction === 'in'
       ? radius * (0.62 + 0.38 * ease)
       : radius * (1.0 - 0.38 * ease);
+    // A soft filled disc that swells and shrinks with the breath, so the
+    // cue reads at a glance even in a shrunken screenshot, plus the ring
+    // itself and the full-size outline it grows toward.
+    const fill = ctx.createRadialGradient(centreX, centreY, 0, centreX, centreY, ringRadius);
+    fill.addColorStop(0, 'rgba(240, 228, 200, 0.14)');
+    fill.addColorStop(0.8, 'rgba(240, 228, 200, 0.06)');
+    fill.addColorStop(1, 'rgba(240, 228, 200, 0)');
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(centreX, centreY, ringRadius, 0, Math.PI * 2);
+    ctx.fill();
     softGlow(ctx, centreX, centreY, ringRadius * 1.25, 'rgba(240, 228, 200, 0.20)', 0.5);
-    ctx.strokeStyle = 'rgba(240, 230, 210, 0.65)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(240, 230, 210, 0.8)';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(centreX, centreY, ringRadius, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(240, 230, 210, 0.22)';
+    ctx.strokeStyle = 'rgba(240, 230, 210, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(centreX, centreY, radius * 1.0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(240, 230, 210, 0.18)';
     ctx.beginPath();
     ctx.arc(centreX, centreY, radius * 0.62, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = PALETTE.text;
     ctx.textAlign = 'center';
-    ctx.font = `300 ${Math.round(Math.min(width, height) * 0.038)}px Georgia, serif`;
-    ctx.globalAlpha = 0.9;
+    ctx.font = `300 ${Math.round(Math.min(width, height) * 0.05)}px Georgia, serif`;
+    ctx.globalAlpha = 0.95;
     const words = breath.direction === 'in' ? 'breathe in…' : 'breathe out…';
-    ctx.fillText(words, centreX, centreY - radius * 1.25);
+    ctx.fillText(words, centreX, centreY - radius * 1.28);
     ctx.globalAlpha = 1;
     void time;
   }
 
+  // Four breath dots: filled for breaths done, a bright ring for the one
+  // in progress, dim for the ones still to come.
+  function drawBreathDots(width, height, puzzle) {
+    const dotY = height - 58;
+    const gap = 26;
+    const startX = width / 2 - ((BREATHS - 1) * gap) / 2;
+    for (let index = 0; index < BREATHS; index += 1) {
+      const done = index < puzzle.state.breathIndex;
+      const current = index === puzzle.state.breathIndex;
+      ctx.beginPath();
+      ctx.arc(startX + index * gap, dotY, current ? 6 : 5, 0, Math.PI * 2);
+      if (done) {
+        ctx.fillStyle = '#f0e6d2';
+        ctx.fill();
+      } else if (current) {
+        ctx.strokeStyle = 'rgba(240, 230, 210, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(240, 230, 210, 0.35)';
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(240, 230, 210, 0.25)';
+        ctx.fill();
+      }
+    }
+    ctx.fillStyle = 'rgba(240, 230, 210, 0.6)';
+    ctx.font = '13px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`breath ${Math.min(puzzle.state.breathIndex + 1, BREATHS)} of ${BREATHS}`, width / 2, dotY + 24);
+  }
+
   function drawHud(width, height, puzzle) {
     const dotY = height - 34;
-    const gap = 26;
+    const gap = 28;
     const startX = width / 2 - ((BEADS.length - 1) * gap) / 2;
     for (let index = 0; index < BEADS.length; index += 1) {
       const settled = index < puzzle.state.settledCount;
-      ctx.fillStyle = settled ? BEADS[index].hue : 'rgba(240, 230, 210, 0.25)';
+      ctx.fillStyle = settled ? BEADS[index].hue : 'rgba(240, 230, 210, 0.3)';
       ctx.beginPath();
-      ctx.arc(startX + index * gap, dotY, settled ? 5 : 3.5, 0, Math.PI * 2);
+      ctx.arc(startX + index * gap, dotY, settled ? 6 : 4, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(240, 230, 210, 0.55)';
+    ctx.fillStyle = 'rgba(240, 230, 210, 0.65)';
     ctx.font = '13px Georgia, serif';
     ctx.textAlign = 'center';
     ctx.fillText('each settled star dims the night a little', width / 2, dotY + 22);
@@ -350,27 +445,25 @@ export function createRenderer(canvas, stars) {
       const geo = geometry(width, height);
       drawSky(width, height, progress, time);
       drawMoon(width, height, progress, time);
+      drawLandscape(ctx, width, height, progress);
       if (screen === SCREEN_TITLE) {
-        drawNotches(geo, 0);
+        drawNotches(geo, puzzle, 0, time);
         drawDial(geo, puzzle, time);
         drawTitle(width, height, time);
         return;
       }
-      drawNotches(geo, progress);
+      drawNotches(geo, puzzle, progress, time);
       if (puzzle.state.phase === 'constellation' || puzzle.state.phase === 'breathe' || puzzle.state.phase === 'goodnight') {
         drawConstellation(geo, time);
+      } else {
+        drawPartialConstellation(geo, puzzle);
       }
       if (screen === SCREEN_BREATHE) {
         for (let index = 0; index < BEADS.length; index += 1) {
           drawBead(geo, NOTCH_ANGLES[index], index, true, 0.2);
         }
         drawBreath(geo, puzzle.breath(), width, height, time);
-        ctx.textAlign = 'center';
-        ctx.fillStyle = PALETTE.textDim;
-        ctx.font = '14px Georgia, serif';
-        ctx.globalAlpha = 0.7;
-        ctx.fillText(`breath ${Math.min(puzzle.state.breathIndex + 1, 4)} of 4`, width / 2, height - 58);
-        ctx.globalAlpha = 1;
+        drawBreathDots(width, height, puzzle);
         return;
       }
       if (screen === SCREEN_GOODNIGHT) {

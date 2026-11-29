@@ -68,4 +68,10 @@ export const PALETTE = {
   text: '#f0e6d2',
   textDim: '#c9bda6',
   hint: '#b8a98f',
+  hillsFar: [74, 58, 102],
+  hillsFarNight: [22, 20, 44],
+  hillsNear: [58, 44, 84],
+  hillsNearNight: [16, 14, 34],
+  house: [46, 36, 70],
+  houseNight: [14, 12, 30],
 };

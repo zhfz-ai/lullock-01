@@ -6,6 +6,8 @@
 
 Lullock is a bedtime puzzle that dims you to sleep. One slow rotating puzzle: turn a ring of eight star-beads and settle each one into its matching notch. Every settled star dims the dusk sky and quiets the generative ambient pad a little further, until the eight stars form a constellation and the session closes on four slow breaths — in for four, out for six — then goodnight. No score, no timer, no fail state, no fast action.
 
+r2 (this round) sharpens what the first round only hinted at: the night now deepens on an eased curve so the middle of the session is still clearly dusk, each notch is a visible ring with the glyph it waits for, the settled stars already join into their constellation bead by bead, the hills below hold one small house whose window is the last light to fade, and the breathing cue is a full swelling disc with four breath dots instead of a faint ring.
+
 ## Run it
 
 ```sh
